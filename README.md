@@ -16,6 +16,20 @@ GitHub 仓库名：`liuli-browser`
 - [CHANGELOG.md](CHANGELOG.md)：公开版本更新日志
 - [docs/CHANGELOG-DEV.md](docs/CHANGELOG-DEV.md)：开发过程迭代记录（1.8.x 内部版本）
 
+## 界面预览
+
+| 起始页 | 广告拦截 |
+| :---: | :---: |
+| ![起始页](docs/screenshots/01-start-page.jpg) | ![广告拦截](docs/screenshots/02-adblock.jpg) |
+
+| 网站设定 | 资源嗅探 |
+| :---: | :---: |
+| ![网站设定](docs/screenshots/03-site-settings.jpg) | ![资源嗅探](docs/screenshots/04-resource-sniffer.jpg) |
+
+| 关于与图标切换 |
+| :---: |
+| ![关于与图标切换](docs/screenshots/05-about-icons.jpg) |
+
 ## 功能
 
 - **网页浏览**：基于系统 ArkWeb，支持真实网页加载、标题同步、加载进度、网络错误页与重试。
