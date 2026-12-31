@@ -1,0 +1,10 @@
+# DevEco / hvigor
+/.hvigor/
+/.idea/
+/oh_modules/
+**/oh_modules/
+/local.properties
+/.cxx/
+**/build/
+**/.preview/
+**/hvigor-output/

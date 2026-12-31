@@ -1,0 +1,28 @@
+{
+  "app": {
+    "bundleName": "com.liuli.browser",
+    "vendor": "GUIGUIJI",
+    "versionCode": 1000000,
+    "versionName": "1.0.0",
+    "icon": "$media:app_icon",
+    "alternateIcons": [
+      {
+        "name": "liuli_glass_l",
+        "icon": "$media:alt_icon_glass_l"
+      },
+      {
+        "name": "liuli_prism_window",
+        "icon": "$media:alt_icon_prism_window"
+      },
+      {
+        "name": "liuli_flow_lens",
+        "icon": "$media:alt_icon_flow_lens"
+      },
+      {
+        "name": "liuli_glass_orb",
+        "icon": "$media:alt_icon_glass_orb"
+      }
+    ],
+    "label": "$string:app_name"
+  }
+}
