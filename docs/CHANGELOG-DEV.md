@@ -1,3 +1,355 @@
+## v1.8.76
+
+- 修复全屏视频黑边导致状态栏 / 底栏反色错误：
+  - `common/StatusBarBlur.ets` 与 `common/DockLum.ets` 的媒体采样均新增 `object-fit` / `object-position` 几何映射：先算媒体实际显示框，采样点落在黑边（letterbox）时不抽视频/图片像素，改按 DOM 容器背景取色；只有落在画面内才按采样点映射到源图坐标抽取小区域像素。避免微博视频等全屏 `object-fit: contain` 页面顶部、底部黑边被误采成画面中心亮色，导致状态栏与底栏切成深色图标。
+  - `samplePageBg()` 去掉“html/body 不透明就直接返回”的短路，改为按顶部采样点合成实际可见背景；顶部被媒体画面真实覆盖时移除 `data-liuli-page-bg` 并隐藏填充层，不再保留旧的白色填充。
+  - 两个采样脚本的亮度汇总由平均值改为中位数，降低单个亮块、视频帧变化造成的抖动；状态栏亮度脚本仅在填充层真正可见时采用其颜色。
+  - `Index.ets` 新增网页可见时的轻量持续复采（约 1.4 秒，加载中跳过，打开浮层/回开始页自动停止），解决视频开始播放或 SPA 内容变化后反色不更新；底栏前景切换增加连续两次采样确认（首次立即，跨阈值后 300ms 复采确认），保留原滞回阈值，避免 B 站等页面一秒内来回翻色。
+- 验证：`DockLum.ets`、`StatusBarBlur.ets`、`StatusBarLumMath.ets` 通过 `tsc --strict --noEmit`；通过 Chromium 合成全屏 `img` / `video`（`object-fit: contain` 明亮画面 + 黑色容器）验证：上下黑边采样为 `domLum=0.0000`、无媒体采样，`object-fit: cover` 时采样媒体亮度 `1.0000`；注入脚本在 contain 黑边下 `data-liuli-page-bg=rgb(0,0,0)`，cover 画面覆盖顶部时清除属性并隐藏填充层。已在 HBN-AL00 / OpenHarmony-7.0.0.130 真机确认通过（全屏视频页状态栏与底栏反色、系统深浅色切换、返回开始页后重新打开网页）。
+
+## v1.8.75
+
+- 修复系统深浅色切换 / Web 控制器重连后页面停在 `about:blank`、透明底透出壁纸渐变的问题：
+  - `Index.sourceOf()` 改为优先返回标签页当前 URL（空 URL 才回退 `about:blank`），Web 实例重建时新组件直接以当前网页作为初始 `src`，不再沿用只在建标签/回开始页时更新的旧 `tabSrc`。
+  - `handleWebControllerAttached()` 不再在 `onControllerAttached` 回调里同步调用 `loadUrl`；当前 URL 与初始 `src` 不一致时延迟一帧加载，并记录每个标签的挂载次数，重连后 600ms 检查 `getUrl()`，若仍为空或 `about:blank` 则补加载当前 URL。
+  - `WebPagesView.onPageBegin` 收到 `about:blank` 且不是系统返回命中空白页时，调用新增的 `recoverBlankPage` 延迟检查并恢复当前 URL（1.5s 节流防重入）；系统返回命中空白页仍按原逻辑回到开始页。
+- 验证：`Index.ets`、`WebPagesView.ets` 括号平衡检查通过；已在后续 v1.8.76 真机测试中确认系统深浅色切换、返回开始页后重新打开网页等场景正常。
+
+## v1.8.74
+
+- 新增底栏反色：
+  - 新增 `common/DockLum.ets`：`buildDockLumScript` 在网页底部条带（底栏高度范围，避开底部安全距离）按多列多行采样 DOM 背景色/渐变并自底向上合成，图片/视频/Canvas 尝试 canvas 像素采样，跨域等读不到像素的情况计入未知点并按 `html/body` 底色或状态栏脚本记录的 `data-liuli-page-bg` 兜底；`resolveDockLumSample` 解析采样结果，无效时按站点深色偏好（`webHeaderDark()`）折算；`decideDockForeground` 实现滞回判断（低于 0.42 切浅色前景，高于 0.55 切回深色前景，首次按 0.42 判断）。
+  - `Index.ets` 新增 `dockLightForeground` 状态与底部采样控制器：页面加载完成、滚动停止 140ms、切换标签、全屏覆盖层关闭、底栏展开时触发采样，240ms 节流与 1.2s 超时恢复；与状态栏采样解耦，不改变状态栏模糊/亮度逻辑；仅在 `page === 'web'` 且非全屏覆盖层时启用，开始页、设置页保持原配色。
+  - `components/BottomDockLayer.ets`、`components/BottomDockView.ets`、`components/DockGlyphView.ets` 透传 `lightForeground` / `light`：浅色前景下底栏图标、地址文字、展开面板标签、收起/展开箭头切为白色/浅灰，强调色切为 `AppColors.BLUE_LIGHT`，描边切为白色低透明度；玻璃材质、布局、拖动形变、点击与持久化键均未修改。
+- 验证：`DockLum.ets` 通过 `tsc --strict --noEmit`，解析/滞回通过 Node 测试；注入脚本通过 Node 语法检查并在 Bing 移动页、B 站移动页及本地深浅预览页验证采样（浅色页约 0.97，深色页约 0.00–0.33）；`Index` 与底栏组件括号平衡检查通过。当前环境无 ArkTS 编译器，需 DevEco 编译与真机回归 B 站深色页、浅色网页、开始页/设置页、底栏展开面板与滚动停止切换。
+
+## v1.8.73
+
+- 修复 Bing 顶部搜索栏滚动停止后完整露出偏慢的问题：
+  - `common/StatusBarBlur.ets` 的 `onScroll` 新增顶栏偏移同步：滚动开始及滚动期间节流调用 `syncTopBars()`（160ms 节流），滚动停止 90ms 后立即执行一次 `flushTopSync()`，不再等待 1.5 秒轮询才把新切换为 fixed 的 Bing `#mob_phead` 搜索栏下移让出状态栏高度；原 1.5 秒轮询继续保留作兜底。滚动期间只同步顶栏偏移与填充层，不执行底色采样和完整刷新。
+  - `components/BottomDockView.ets` 将 B 布局底栏展开面板标题由「全部功能 · N 项」改为「工具栏」，对应辅助功能文案同步改为「收起工具栏」「展开工具栏」。
+- 验证：注入脚本通过 Node 语法检查、`StatusBarBlur.ets` 通过 `tsc --strict --noEmit`；Chromium 模拟 Bing 移动页触摸滚动，滚动停止到顶部搜索栏完成下移由轮询延迟（实测约 0.18–1.5 秒）缩短为约 0.1 秒。当前环境无 ArkTS 编译器，需 DevEco 编译与真机回归 Bing 滚动与底栏展开面板。
+
+## v1.8.72
+
+- 修复 B 站播放视频时背景先黑后白的问题：
+  - `common/StatusBarBlur.ets` 不再向网页 `html/body` 写入 `background-color: ... !important`；顶部采样结果只记录到 `data-liuli-page-bg`，供状态栏填充层与亮度兜底使用，不再覆盖网页自身背景。
+  - 顶部采样区域命中 `<video>` / `<img>` / `<canvas>` 等大块媒体时标记为媒体命中，不再回退到白色或主题色覆盖状态栏填充色。
+  - 新增 `initialEnabled` 参数并由 `Index.refreshUserScriptInjection` 传入当前模式是否为 `web`；仅网页内模糊模式执行网页内模糊层、body 顶部留白与 fixed/sticky 顶栏偏移，关闭对照 / 原生模糊 / 沉浸模式停用并恢复页面样式。
+  - 新增全屏与大尺寸视频播放检测：暂停 body `padding-top`、fixed/sticky 顶栏偏移与状态栏填充层，退出后恢复；`__liuliStatusBlurSetEnabled`、`__liuliStatusBlurSetImmersive` 统一走 `refreshAll()` 恢复或应用页面样式。
+- 验证：修改后的两个注入脚本通过 Node 语法检查，`StatusBarBlur.ets` 通过 `tsc --strict --noEmit`；当前环境无 ArkTS 编译器，需 DevEco 编译与真机回归 B 站视频播放。
+
+## v1.8.71
+
+- 状态模型分批重构第 7 批（收尾）：ArkWeb 运行时、阅读翻译、恶意拦截、通用偏好与地址栏状态迁移（不改界面、交互、持久化键与官方 API，`Index.ets` 约 6601 行）：
+  - 新增 `common/WebRuntimeState.ets`：迁入 Web 设置版本、桌面模式、UA、图片/JS/Cookie/弹窗/返回不重载开关、网页字体缩放与跟随系统/例外列表、嗅探资源与扫描态、加载进度/加载中/加载错误共 16 个 `@State` 字段（`webRefreshing` 因 `$` 双向绑定保留在 Index）。
+  - 新增 `common/ReadingState.ets`：迁入阅读模式、阅读样式、翻译目标语言、翻译中、页面已翻译共 5 个 `@State` 字段。
+  - 新增 `common/SecurityState.ets`：迁入恶意拦截开关、白名单、拦截记录、拦截计数、白名单输入共 5 个 `@State` 字段。
+  - 新增 `common/GeneralPrefsState.ets`：迁入自动收起、工具栏顺序/隐藏/布局模式、经典工具栏顺序/隐藏、粒子数量/强度、触感、搜索引擎、历史/最近/快捷卡片/日志开关、恢复标签标记、退出清理 5 项、自动隐藏延时/开关、状态栏模糊测试模式、首次引导标记共 24 个 `@State` 字段。
+  - 新增 `common/AddressBarState.ets`：迁入地址栏草稿、搜索建议、建议加载中共 3 个 `@State` 字段。
+  - `Index` 移除 53 个零散 `@State`，新增 `webRuntime` / `readingState` / `securityState` / `generalPrefs` / `addressBarState` 五个状态对象与对应补丁函数（共 163 处补丁调用）；全部读取改为对应状态对象，写入只经补丁函数。
+  - 保持原副作用顺序与行为：ArkWeb 加载生命周期与错误处理、网页偏好应用、字体缩放注入、资源嗅探、阅读模式/网页翻译流程、恶意网址拦截/白名单/记录、设置读写与导入导出、工具栏排序/布局切换/自动隐藏、触感同步、清理选项与首次引导。
+  - 最终保留在 `Index` 的 39 个 `@State` 声明 = 13 个已分组领域状态对象 + 26 个必要的界面/运行时胶水字段（7 个 `@Watch` 主题/路由字段、4 个 `$` 双向绑定字段、工具栏折叠动画、时钟问候、键盘与尺寸/状态栏采样、窗口紧凑态等）。
+- 验证：五个状态模块通过 `tsc --strict --noUnusedLocals` 与 Node 冒烟（默认值、全部字段补丁与不可变性）；`Index` 无旧字段残留、无绕过补丁的直接赋值、无未知引用、无未使用导入，补丁表达式扫描无异常，括号与浮层组件参数校验通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归网页加载/错误页、网页设置与字体缩放、资源嗅探、阅读模式与翻译、恶意网址拦截、设置页各项开关/工具栏布局/退出清理/首次引导、地址栏建议与状态栏模糊。
+
+## v1.8.70
+
+- 状态模型分批重构第 6 批：标签页工作区状态迁移（不改界面、交互、持久化键与官方 API，`Index.ets` 约 6624 行）：
+  - 新增 `common/TabWorkspaceState.ets`：`TabWorkspaceState`、`TabWorkspacePatch` 与不可变 `applyTabWorkspacePatch`，迁入标签列表 `tabInfos`、活动标签 `activeTabId`、无痕标记、标签菜单 id、标签搜索词、标签视图模式、快照刷新计数、关闭撤销标题、已挂载标签刷新版本共 9 个 `@State` 字段。
+  - `Index` 移除 9 个零散 `@State`，改为单个 `@State tabWorkspace: TabWorkspaceState` 与 `patchTabWorkspace()` 统一写入（共 48 处补丁调用）；全部读取改为 `this.tabWorkspace.*`，写入只经补丁函数。
+  - 保持原副作用顺序与行为：初始化/恢复标签、创建/激活/切换/关闭单标签、关闭重复/全部/旧标签、撤销关闭、URL/标题/主页状态更新、标签菜单与搜索、网格/列表视图切换、快照刷新与挂载刷新计数。
+  - 修复转换过程中被自动替换误伤的一处标签比较表达式（`performPageTranslation` 的 `activeTabId === tabId` 回调保持原样）。
+- 验证：`TabWorkspaceState` 通过 `tsc --strict --noUnusedLocals` 与 Node 冒烟（默认值、标签增删/活动切换、视图/菜单/撤销/计数补丁与不可变性）；`Index` 无旧字段残留、无绕过补丁的直接赋值、无未知引用、无未使用导入，括号与浮层组件参数校验通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归多标签创建/切换/关闭/恢复、关闭撤销条、标签菜单与搜索、标签视图模式、旧标签自动关闭、网页翻译与快照刷新。
+
+## v1.8.69
+
+- 状态模型分批重构第 5 批：站点权限、广告拦截与油猴脚本状态迁移（不改界面、交互、持久化键与官方 API，`Index.ets` 约 6627 行）：
+  - 新增 `common/SiteControlState.ets`：迁入站点权限规则、站点独立设置覆盖列表、权限搜索词、网站设置子页类型、站点详情 host、站点选项类型、站点覆盖搜索词共 7 个 `@State` 字段。
+  - 新增 `common/AdblockState.ets`：迁入广告拦截开关、自动重定向拦截、元素选取态、生效域名/选择器/路径规则、基础规则三组、更新时间、更新中、更新状态、自动更新周期、订阅列表、自定义规则列表共 15 个 `@State` 字段。
+  - 新增 `common/UserScriptState.ets`：迁入脚本总开关与脚本列表共 2 个 `@State` 字段。
+  - `Index` 移除 24 个零散 `@State`，改为 `siteControl` / `adblockState` / `userScriptState` 三个状态对象与 `patchSiteControl()` / `patchAdblockState()` / `patchUserScriptState()` 统一写入（共 77 处补丁调用）；全部读取改为对应状态对象，写入只经补丁函数。
+  - 保持原副作用顺序与行为：站点权限保存/删除/清空、站点覆盖增删改/网页 UA 重置、广告订阅与自定义规则增删改查、规则重建与订阅更新（含异步更新状态与时间）、广告元素选取开关、脚本启用/新增/编辑/删除/导入导出与注入刷新。
+- 验证：三个状态模块通过 `tsc --strict --noUnusedLocals` 与 Node 冒烟（默认值、站点权限、广告规则/订阅、脚本列表补丁与不可变性）；`Index` 无旧字段残留、无绕过补丁的直接赋值、无未知引用、无未使用导入，括号与浮层组件参数校验通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归站点权限与独立设置、广告拦截开关/规则订阅/自定义规则/元素选取/自动更新、油猴脚本启停与增删改/导入导出。
+
+## v1.8.68
+
+- 状态模型分批重构第 4 批：下载任务与下载偏好状态迁移（不改界面、交互、持久化键与官方 API，`Index.ets` 约 6631 行）：
+  - 新增 `common/DownloadState.ets`：`DownloadState`、`DownloadStatePatch` 与不可变 `applyDownloadStatePatch`，迁入下载列表、下载筛选、下载询问路径开关、下载保存模式、下载文件夹 uri/显示名共 6 个 `@State` 字段，默认值保持原样。
+  - `Index` 移除 6 个零散 `@State`，改为单个 `@State downloadState: DownloadState` 与 `patchDownloadState()` 统一写入（共 18 处补丁调用）；全部读取改为 `this.downloadState.*`，写入只经补丁函数。
+  - 保持原副作用顺序与行为：ArkWeb 下载委托新建/记录进度/更新路径/状态流转、下载路径选择与回退、下载中断核对与清理、删除记录/删除文件/清空已结束任务/重试下载、下载设置模式切换、备份恢复与持久化序列化。
+- 验证：`DownloadState` 通过 `tsc --strict --noUnusedLocals`（配合 `@kit.CoreFileKit` 类型桩）与 Node 冒烟（默认值、下载列表/筛选、保存模式/目录补丁与不可变性）；`Index` 无旧字段残留、无绕过补丁的直接赋值、无未知引用、无未使用导入，括号与浮层组件参数校验通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归下载流程（保存模式/自选文件夹/应用目录）、进度与暂停/继续/取消、删除记录/删除文件/清空已结束、重试下载、下载记录持久化恢复与备份恢复。
+
+## v1.8.67
+
+- 状态模型分批重构第 3 批：书签、历史、日志与书签编辑器状态迁移（不改界面、交互、持久化键与官方 API，`Index.ets` 约 6627 行）：
+  - 新增 `common/LibraryState.ets`：`LibraryState`、`LibraryPatch` 与不可变 `applyLibraryPatch`，迁入书签列表、历史列表、日志列表、书签搜索词与书签编辑器的原网址/名称/网址共 7 个 `@State` 字段，默认值保持原样（书签默认仍引用 `DEFAULT_BOOKMARKS`）。
+  - `Index` 移除 7 个零散 `@State`，改为单个 `@State library: LibraryState` 与 `patchLibrary()` 统一写入（共 26 处补丁调用）；全部读取改为 `this.library.*`，写入只经补丁函数，移除不再使用的 `DEFAULT_BOOKMARKS` 导入。
+  - 保持原副作用顺序与行为：初始化/导入备份加载、书签导入/添加/保存/删除/移动/排序、书签编辑器新建/打开/保存、历史追加/按标题同步/删除单条/按站点清理/清空、日志追加与导出、初始化及打开书签浮层时清空搜索词。
+- 验证：`LibraryState` 通过 `tsc --strict --noUnusedLocals` 与 Node 冒烟（默认值、书签/历史/日志补丁、书签编辑器字段、不可变性）；`Index` 无旧字段残留、无绕过补丁的直接赋值、无未知引用、无未使用导入，括号与浮层组件参数校验通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归书签（增删改、移动、排序、导入导出）、历史（记录、删除、站点清理、清空）、日志查看/复制/导出与书签编辑器。
+
+## v1.8.66
+
+- 状态模型分批重构第 2 批：浮层与临时弹层 UI 状态迁移（不改界面、交互、持久化键与官方 API，`Index.ets` 约 6633 行）：
+  - 新增 `common/OverlayUiState.ets`：`OverlayUiState`、`OverlayUiPatch` 与不可变 `applyOverlayUiPatch`，集中承载 27 个瞬时状态：右键菜单上下文（4）、可疑网址警告（4）、流媒体播放器（3）、字体例外输入（2）、广告订阅/自定义规则输入（4）、页内查找栏（3）、油猴脚本编辑器（7）。
+  - `Index` 移除 27 个零散 `@State`，改为单个 `@State overlayUi: OverlayUiState` 与 `patchOverlayUi()` 统一写入；全部读取改为 `this.overlayUi.*`，写入只经补丁函数（共 37 处补丁调用）保证对象引用替换触发刷新。
+  - 保持原副作用顺序与行为：右键菜单识别/关闭清理、恶意网址警告展示/关闭/继续、流媒体打开、页内查找状态清空与异步结果回写、字体例外添加后收起输入、广告订阅/规则添加后清空输入并持久化、脚本编辑器新建/编辑/重置与关闭。
+- 验证：`OverlayUiState` 通过 `tsc --strict --noUnusedLocals` 与 Node 冒烟（默认值、上下文菜单、警告、查找栏、脚本编辑器补丁与不可变性）；`Index` 无旧字段残留、无绕过补丁的直接赋值、无未知字段引用、无未使用导入，括号与组件参数校验通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归右键菜单、恶意网址拦截弹窗、流媒体播放、页内查找、字体例外输入、广告订阅/规则输入、脚本编辑器新建/编辑/关闭。
+
+## v1.8.65
+
+- 状态模型试点第 1 批：外观与启动偏好状态迁移（不改界面、交互、持久化键与官方 API，`Index.ets` 约 6666 行）：
+  - 新增 `common/AppearancePrefs.ets`：`AppearancePrefs`（壁纸模式/路径、启动模式/网址、地址栏显示内容、自动关闭旧标签天数、应用图标样式）、默认值、`AppearancePrefPatch` 补丁与不可变 `applyAppearancePrefsPatch`。
+  - `Index` 移除 7 个零散 `@State`，改为单个 `@State appearance: AppearancePrefs` 与 `patchAppearance()` 统一写入；全部读取改为 `this.appearance.*`，写入只经补丁函数，保证 `@State` 对象引用替换能触发刷新。
+  - 迁移覆盖 `setWallpaperMode`、自定义壁纸保存、`setStartupMode`、启动网址/地址栏设置回调、`setTabAutoCloseDays`、应用图标切换回调、`applyStoreSettings` 与设置搜索/设置浮层/WallpaperLayer/Startup 读取；各原有副作用（持久化、`restoreTabs`、图标同步、自动关闭旧标签）与赋值顺序保持不变。
+- 验证：`AppearancePrefs` 通过 `tsc --strict --noUnusedLocals` 与 Node 冒烟测试（默认值、单字段补丁、多字段补丁、不可变性）；Index 无旧字段残留、无绕过补丁的直接赋值、无未使用导入，括号与组件参数校验通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归壁纸、启动模式/网址、地址栏显示、自动关闭旧标签、应用图标、设置导入备份与设置搜索。
+
+## v1.8.64
+
+- 浮层路由组件化与收尾拆分（不改界面、交互、持久化键与官方 API，`Index.ets` 从 6887 行降至约 6666 行，`FullBrowserUI` 从 849 行降至约 366 行，Index 不再保留任何浮层分支代码）：
+  - 新增 `components/BrowserContentOverlays.ets`：统一路由历史、书签、下载、日志、油猴脚本、资源嗅探与流媒体播放浮层；`Index` 只传 `@Prop` 状态与 `BrowserContentOverlayHost` 薄适配，下载/脚本/嗅探等动作仍调用既有的 Index 方法。
+  - 新增 `components/BrowserSettingsOverlays.ets`：统一路由设置主页、14 个设置二级页（恶意拦截/壁纸/启动/地址栏/自动关闭标签/网站权限与隐私/备份/退出清理/开源/关于/状态栏模糊/深色模式）、网站独立设置、站点覆盖与详情、工具栏自定义、站点权限、广告拦截与字体大小；所有派生文案与计数仍在原组件或本组件内计算，Index 只保留状态与 Host 转发。
+  - 新增 `components/BrowserUtilityOverlays.ets`：统一路由右键菜单、网页工具、分享、地址栏、标签页与书签编辑浮层；分享/取消等原先仅清空 `overlay` 的动作按原行为保留。
+  - 新增 `common/DownloadDelegateFlow.ets`：ArkWeb 下载委托绑定、下载项查找（`DownloadUtils.downloadPathOf`）、完成体积统计与状态流转；`initDownloadDelegate` 只保留 Hook 接线。
+  - 新增 `common/DockActionFlow.ets`：底栏功能项按页面状态分发（后退/前进/分享/书签/标签/历史/主页/刷新/下载/工具/设置/回到顶部）。
+  - 新增 `common/ClearFlow.ets`：清理确认标题/文案/空状态提示计划与完成后持久化判定。
+  - `Index` 的 `cleanupRemovedTab` 补齐滚动位置清理并复用到关闭单标签（末标签）、关闭重复标签、关闭全部标签路径，移除三处重复的运行时 Map 清理代码。
+- 验证：新增 common 模块通过 `tsc --strict --noUnusedLocals`（`DownloadDelegateFlow` 用 `@kit` 类型桩检查）；`ClearFlow` 冒烟测试通过；三个浮层组件的 `@Prop` 与 Host 接口/实现逐项对齐，未使用导入、括号平衡与 Index 成员引用检查通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归各浮层开关、设置二级页、网站设定、工具栏自定义、分享/地址栏/标签页/书签编辑、下载与底栏功能项。
+
+## v1.8.63
+
+- 继续拆分 Index 业务流程到 common（不改界面、交互、持久化键与官方 API，`Index.ets` 从 7142 行降至约 6887 行，并清理搬移后未使用的导入）：
+  - 新增 `common/SettingsFlow.ets`：设置搜索条目的输入归一化与构建、设置搜索结果动作分发、设置开关切换/赋值（含工具栏自动收起、网页偏好刷新、触感反馈与持久化顺序）、网页选项选择（UA/图片/JS/Cookies/弹窗/电脑模式/返回不重载/自动重定向）全部收口到可测试流程；`Index` 保留 `@State` 读写 Hook 与薄调用。
+  - 新增 `common/StorePersistence.ets`：设置备份导入解析与附加数据应用顺序、持久化 25 个 preferences 键的统一写入流程、加载时的设置解析/阅读样式与翻译目标校验、标签页恢复计划计算；`Index` 保留 preferences 实例创建、`putPrefIfChanged` 与状态赋值。
+  - 新增 `common/TabSessionFlow.ets`：关闭单标签计划（末标签/普通分支）、关闭重复标签计划、关闭全部标签计划、关闭浮层返回层级解析（设置/书签/网站设定/网站列表/选项页）与系统返回动作判定（底栏展开、广告标记、标签菜单、脚本编辑、选项弹层、工具栏显隐恢复、网页后退）。
+  - `Index` 的 `settingsSearchEntries`、`applySettingSearchEntry`、`toggleSettingBySearch`、`setSettingToggleValue`、`chooseWebOption`、`applyImportedSettingsBackup`、`persistStateNow`、`initStore` 恢复分支、`closeTab`、`closeDuplicateTabs`、`closeAllTabs`、`closeOverlay`、`handleBack` 改为调用新模块或计划函数。
+- 验证：全部无 Kit 依赖 common 模块通过 `tsc --strict --noUnusedLocals`；`SettingsFlow`、`TabSessionFlow`、`StorePersistence` 通过严格类型检查与 Node 冒烟测试（设置开关、关闭标签计划、25 项持久化键完整写出）；Index Hook 接口字段完整性、导入导出与括号检查通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归设置搜索/开关、设置备份导入导出、关闭标签撤销、浮层返回与系统返回。
+
+## v1.8.62
+
+- 组件级拆分（不改界面、交互、持久化键与官方 API，`Index.ets` 从 7520 行降至约 7142 行，Index 不再保留独立 UI Builder）：
+  - 新增 `components/WebPagesView.ets`：承接原 `WebPages()` 的 ForEach 标签页、Refresh 与 ArkWeb 全部属性/事件（含恶意拦截、自动重定向拦截、外部协议、请求嗅探、广告拦截、权限/定位/新窗口、文件选择、滚动、加载/错误/刷新回调）；通过 `WebPagesHost` 薄适配层访问 Index 状态与既有方法，ArkWeb 视图不再堆在 Index。
+  - 新增 `components/TopChromeView.ets`：页内查找条与经典单胶囊顶栏（A 布局）。
+  - 新增 `components/BottomDockLayer.ets`：底部工具栏定位、收起/展开动画与 `BottomDockView` 属性接线，移除 Index 的 `BottomDock()` Builder。
+  - 新增 `components/EdgeSwipeLayer.ets`：网页左右边缘滑动返回/前进手势层。
+  - 新增 `components/UndoCloseBar.ets`：关闭标签后的撤销提示条。
+  - 新增 `components/DimLayer.ets`：网页压暗层（zIndex 38）与系统深色全局压暗层（zIndex 200）。
+  - `Index` 新增 `webConfigKey`、`handleWebControllerAttached`、`showMaliciousWarning`、`checkExternalGuard`、`beginActivePageLoad`、`handleActivePageEnd`、`restorePendingScrollForTab`、`clearHistoryIfPendingForTab` 等状态副作用方法；`FullBrowserUI` 现在仅负责图层顺序与既有浮层组件路由编排。
+  - 移除 Index 中不再使用的 `BottomDockView`、`TopBarView`、`RefreshHeaderView`、`FindBar` 导入。
+- 验证：纯逻辑 common 模块通过 `tsc --strict --noUnusedLocals`；Index 与新组件本地导入导出、`WebPagesHost` 74 个接口成员实现完整性、括号平衡检查通过。当前环境无 ArkTS 编译器，需 DevEco 编译并真机回归网页加载、恶意拦截、外部协议、下载、权限弹窗、边缘返回与工具栏显隐。
+
+## v1.8.61
+
+- 继续拆分 `Index.ets`（7962 → 7520 行，逻辑方法区约 5200 行，`@Builder` 与 `build` 约 2300 行），新增功能全部先落 `common` 模块，Index 仅保留状态绑定与薄调用：
+  - 新增 `common/Clipboard.ets`：统一官方 pasteboard 同步写入与异步回退，复用日志/文本/下载路径复制。
+  - 新增 `common/AppIcon.ets`：5 套备选图标校验、文案、`bundleManager.setAlternateIcon` 切换与同步。
+  - 新增 `common/AdPickSession.ets`：广告元素标记的页面脚本注入、轮询、取消清理与选中回调。
+  - 新增 `common/DownloadPathFlow.ets`：自选文件夹、应用目录、系统保存弹窗三种下载路径流程及回退。
+  - 新增 `common/DownloadFolder.ets`：下载文件夹选择与持久化授权恢复。
+  - 新增 `common/DownloadNotifier.ets`：下载完成通知发布与首次通知权限请求。
+  - 新增 `common/ExternalApp.ets`：外部协议确认弹窗与官方 `startAbility` 拉起外部应用。
+  - 新增 `common/WebCache.ets`：ArkWeb 缓存与 Cookie 清理封装。
+  - `common/AdblockEngine.ets` 新增订阅/自定义规则增删改与有效规则合并的纯函数；`common/ResourceSniffer.ets` 新增嗅探结果与诊断数据解析；`common/SitePermissions.ets` 新增网页权限请求计划；`common/TabState.ets` 新增页面地址更新与回到开始页纯函数；`common/DownloadUtils.ets` 新增中断任务核对；`common/DownloadFlow.ets` 新增下载目录解析。
+- 验证：全部 common 模块通过 TypeScript 语法转译；无 Kit 依赖纯模块通过 `tsc --strict --noUnusedLocals`；新增与既有纯逻辑单测（标签、权限、嗅探解析、广告规则、状态栏采样、广告选点）通过；Index 导入/方法引用/导出校验无异常。当前环境无 ArkTS 编译器，需 DevEco 编译与真机回归（重点：下载三模式、外部协议、广告标记、缓存清理、图标切换、网页权限、嗅探诊断）。
+
+## v1.8.60
+
+- 继续拆分第 1、2 档（不改界面与交互，`Index.ets` 从约 8233 行降至约 7962 行）：
+  - 新增 `common/SettingsMapper.ets`：设置合并结果归一化为完整配置，并返回状态栏模糊/应用图标是否变化；`applyStoreSettings` 只负责赋值与副作用。
+  - `common/TabState.ets` 新增 `tabIndexById`、`nextActiveTabIdAfterClose`、`buildUndoCloseTabs`、`withTabNavigated`：关闭标签后的活动标签选择、撤销关闭恢复计划与打开链接的标签更新统一收口。
+  - 新增 `common/AdPicker.ets`：广告标记选点结果解析（含取消与引号解包）、选择器校验与自定义隐藏规则合并。
+  - 新增 `common/DownloadFlow.ets`：打开下载文件与打开所在位置的系统跳转、沙盒/自选文件夹路径判断与失败回退复制路径。
+  - `common/FileTransfer.ets` 新增 `pickFolderUri` 与 `pickDownloadSaveUri`：选择下载文件夹与系统下载保存位置。
+  - 新增 `common/PageCapture.ets`：读取页面 outerHTML 并通过系统文件选择器保存为 HTML。
+  - `common/StatusBarLumMath.ets` 新增 `resolveStatusSample`：统一清洗采样结果、判断有效性并计算视觉亮度与遮罩。
+  - 继续内联工具栏顺序/显隐、站点覆盖列表、UA 文案等薄包装，清理搬移后未使用的导入。
+- 验证：全部 common 模块通过 TypeScript 语法转译检查；无 Kit 依赖的纯模块通过 `tsc --strict --noUnusedLocals`；新增单测覆盖设置归一化、广告选点解析/合并、标签关闭与撤销恢复、状态栏采样解析并通过。当前环境无 ArkTS 编译器，需 DevEco 编译与真机回归。
+
+## v1.8.59
+
+- Index 继续拆分（不改界面与交互，`Index.ets` 从约 9842 行降至约 8233 行）：
+  - 新增 `common/ReadingMode.ets`：阅读样式校验/样式表/文案与翻译目标文案、阅读模式开关注入脚本。
+  - 新增 `common/UserAgent.ets`：桌面 UA 常量、UA 文案与标识互转、按站点与桌面模式解析最终 UA。
+  - 新增 `common/BrowserLabels.ets`：搜索引擎名称/搜索地址、启动方式、地址栏显示、壁纸、标签自动关闭、网站与网页选项、状态栏模糊、深色模式文案，以及地址栏文本与网页选项当前值。
+  - 新增 `common/AddressInput.ets`：地址栏输入归一化（协议补全、本地地址、搜索回退）。
+  - 新增 `common/SearchSuggest.ets`：Bing / 百度联想词解析与请求，保留防抖序号回退语义。
+  - 新增 `common/TranslationApi.ets`：微软 Edge / 腾讯 TranSmart 翻译请求、分块回退、整页正文提取与译文回写、原文还原脚本。
+  - 新增 `common/PermissionFlow.ets`：系统权限申请流程（位置、权限列表、授权检查）。
+  - 新增 `common/FindScript.ets`：页内查找清除、高亮计数与逐个跳转注入脚本。
+  - 新增 `common/PageScripts.ets`：图片修复、贴吧图片诊断、贴吧底部抬高、广告样式清理注入脚本常量。
+  - 新增 `common/FileTransfer.ets`：系统文件选择器保存文本、读取文本、保存 PNG 截图，替换 Index 内重复的 picker/fileIo 代码。
+  - 新增 `common/DownloadTasks.ets`：HLS 清单解析合并、AES-128 分片解密、进度回写与直链嗅探资源下载执行。
+  - 新增 `common/AdblockFetcher.ets`：内置与自定义广告订阅抓取、规则解析汇总。
+  - 新增 `common/StoreLoader.ets`：本地 preferences 26 个键批量读取与解析（恶意拦截、设置、书签、广告规则、站点覆盖/权限、历史、下载、用户脚本、标签、阅读与翻译偏好）。
+  - `common/BookmarkHistory.ets` 新增 `saveBookmarkEditInList`：书签新增/编辑校验、协议补全、重名检查与列表更新。
+  - `common/UserScript.ets` 新增 `saveUserScriptInList` / `mergeImportedUserScript`：脚本编辑器保存与 `.user.js` 导入合并。
+  - `common/ResourceSniffer.ets` 导出 `SniffRequestHeader`，`common/UserScript.ets` 继续集中脚本规则处理。
+  - 删除 Index 中 50 余个仅转发 common 的单行包装方法及未使用的导入，调用点直接使用对应模块函数。
+- 验证：全部 common 模块通过 TypeScript 语法转译检查，无 Kit 依赖的纯模块通过 `tsc --strict --noUnusedLocals`；新增纯函数单测（地址归一化、地址栏文案、书签保存、用户脚本保存/导入、注入脚本语法）通过。当前环境无 ArkTS 编译器，需 DevEco 编译与真机回归。
+
+## v1.8.58
+
+- 修复设置搜索“触感反馈”点击后只弹提示不切换状态的问题：`toggleSettingBySearch` 补齐 `hapticEnabled` 分支并同步系统触感开关。
+- Index 拆分第一批（不改行为）：
+  - 新增 `common/IncomingLink.ets`：统一校验默认浏览器外部唤起链接，`EntryAbility` 与 `Index` 共用。
+  - `common/TabState.ets` 新增标签记录构建、最近访问时间更新、重复标签统计与保留集合、后台挂载标签释放计算 5 个纯函数，`Index` 仅负责状态与控制器副作用。
+  - `common/ToolbarLayout.ets` 收口工具栏默认外显/顺序常量，并新增 `applyImportedDualToolbar` 处理导入/恢复设置时的双胶囊工具栏归一化与 4 项外显上限。
+  - 新增 `common/SettingsImport.ets`：统一净化设置备份导入的附加数据（站点覆盖、广告订阅/自定义规则、站点权限、自动更新周期、用户脚本）。
+  - 删除搬移后无引用的 `normalizeToolbarHidden` 包装方法与 `normalizeDualHidden` 导入；`Index.ets` 约 9842 行。
+
+## v1.8.57
+
+- 支持设置为系统默认浏览器：`module.json5` 为 `EntryAbility` 新增浏览类 skill（`ohos.want.action.viewData` + `entity.system.browsable` + `http` / `https` scheme），并声明 `ohos.permission.DEFAULT_WEB_BROWSER`。
+- `EntryAbility` 在 `onCreate` 与 `onNewWant` 读取 `want.uri`，仅接收 `http://` / `https://` 链接并写入 AppStorage 待打开队列（递增序号，避免同一链接不触发）。
+- `Index` 在本地数据加载完成后消费待打开链接：空开始页直接复用当前标签打开；已有页面时新建标签打开；沿用恶意网址拦截与标签上限逻辑；消费后清空待打开 URL，避免同进程重建重复打开。
+- 应用内不新增“设为默认浏览器”入口，默认浏览器由系统设置中选择。
+
+## v1.8.56
+
+- 清理确认无引用的代码：Index 中移除废弃搜索分支、死包装方法、死字段/状态、`FAVS`、`moveToolbarItem` 及无用属性传参；`Index.ets` 降至约 9897 行。
+- 组件中移除未使用的属性、回调、`ToolbarCustomizeOverlay.SliderIcon` 及 12 处未用导入。
+- common 中移除未使用的导出函数及其连带辅助代码（BrowserUtils / SiteRules / UserScript / HlsPlaylist）。
+- 不改变界面、交互、持久化字段与现有功能。
+
+## v1.8.55
+
+- 代码检查修复：旧设置备份缺少 `statusBarBlurMode` 时不再把当前状态栏模式覆盖为 `web`，保留当前模式。
+- 沉浸模式注入脚本支持首屏初始状态：新加载页面直接隐藏模糊层、不补网页底色、不增加顶部留白，退出沉浸后恢复网页自身留白；切换模式后刷新后续新标签页的注入脚本初始状态。
+- 切换标签页时同步状态栏模糊高度，避免沉浸模式期间加载的后台标签切回后高度不一致。
+
+## v1.8.54
+
+- 设置页把「网页强制深色模式」「深色模式全局压暗」合并为一行「深色模式」，点击进入 `darkMode` 二级页；设置搜索同步合并为该项，直接打开二级页，并补齐「仅在深色模式下生效」「网页强制深色模式」「深色模式全局压暗」等搜索关键词。
+- 二级页极简布局：仅保留「外观模式」三档（跟随系统 / 深色 / 浅色）与三个开关（网页强制深色、仅在深色模式下生效、全局压暗），无额外说明文案。
+- 新增 `themeMode` 与 `forceDarkOnlyDark` 持久化字段并接入设置备份；旧版 `darkWeb` / `darkDimEnabled` 字段兼容保留。
+- 生效逻辑：有效深色 = 手动深色，或跟随系统且系统为深色；网页强制深色开启「仅在深色模式下生效」时只在有效深色时触发；全局压暗改为有效深色时生效。
+- 新增 `components/DarkModePage.ets`，`SettingsSubpageOverlay` 增加 `darkMode` 路由与 `chromeMuted` 入参。
+
+## v1.8.53
+
+- 设置 →「状态栏模糊方式」改为独立二级页：设置主页只保留一行当前值与箭头，点击进入 `statusBarBlur` 子页；设置搜索该项改为直接打开子页。
+- 二级页新增实时预览（图片页 / 浅色页 / 深色页可切换）与六项单选：
+  - 网页内模糊、backdropBlur、backgroundEffect、BlurStyle.Thin、关闭对照保持不变。
+  - 新增「沉浸（不显示状态栏）」：调用 `setSpecificSystemBarEnabled('status', false)` 隐藏系统状态栏，状态栏高度按 0 处理，注入脚本移除网页顶部留白、填充层与固定顶栏偏移；切回其他模式时恢复状态栏与采样。
+- 设置持久化与备份合并支持 `immersive`，旧值兼容；状态栏图标采样在沉浸模式下暂停。
+- 新增 `components/StatusBarBlurPage.ets`，`SettingsSubpageOverlay` 增加 `statusBarBlur` 路由。
+
+## v1.8.52
+
+- 修复拆分后组件属性名与 ArkUI 内置公共属性冲突：`DockGlyphView.size` 重命名为 `glyphSize`，同步更新 `BottomDockView` 中的 3 处调用。
+
+## v1.8.51
+
+- 重构第二批（不改界面与交互）：
+  - 新增 `components/BottomDockView.ets`：把双胶囊/经典单胶囊底栏、地址胶囊、功能网格、滑动/点击手势整体从 `Index.ets` 移出，通过 props 和回调回传展开状态与操作。
+  - 新增 `common/BrowserText.ets`：错误文案、网址标题、下载速度格式、origin 解析统一收口。
+  - `Index.ets` 不再直接依赖 `DockGlyphView`、`DockLoadingFxView` 与底栏尺寸辅助方法。
+- 累计 `Index.ets` 从 10627 行降至约 9870 行；`WebPages`、`FullBrowserUI` 仍与大量页面状态/回调强耦合，继续拆需以真机编译通过为前提。
+
+## v1.8.50
+
+- 重构第一批（不改界面与交互）：
+  - 新增 `common/ToolbarLayout.ets`：工具栏顺序/显隐归一化、可见项计算、底栏文案统一收口，`Index.ets` 仅保留薄封装。
+  - 新增 `common/SettingsSubpageMeta.ets`：设置子页标题映射抽离。
+  - 新增 `common/StatusBarLumMath.ets`：状态栏亮度返回解析 `v1|dom|media`、强制深色媒体亮度折算、WCAG 图标切换决策统一收口，页面只负责赋值和日志。
+  - 新增低耦合组件 `components/StatusBarNativeBlurView.ets`、`components/DockGlyphView.ets`、`components/DockLoadingFxView.ets`，删除未使用的 `SliderGlyph` Builder。
+- `Index.ets` 从 10627 行降至约 10268 行；`WebPages`、`FullBrowserUI` 因仍与大量页面状态/回调强耦合，留待真机编译验证后继续拆分。
+
+## v1.8.49
+
+- 删除网页左下角「模糊测试」悬浮胶囊，避免遮挡页面。
+- 设置 → 搜索与网页渲染新增「状态栏模糊方式」选择：网页内模糊 / backdropBlur / backgroundEffect / BlurStyle.Thin / 关闭对照，当前项高亮并显示说明。
+- 模糊方式通过 `statusBarBlurMode` 持久化到设置与设置备份，支持设置搜索（点击可循环切换）；设置浮层关闭后自动同步网页内模糊层显隐。
+
+## v1.8.48
+
+- 状态栏图标反色按 WCAG 对比度分界（约 0.18，带 0.15/0.21 迟滞），彩色浅底顶栏不再因相对亮度偏低被误判成暗底。
+- 亮度采样脚本升级为 `v1|domLum|domCount|mediaLum|mediaResolved|mediaUnknown`：区分纯色 DOM 与图片/视频/Canvas/背景图；同源或允许跨域的 `<img>`/`<video>`/`<canvas>` 读取中心区域平均亮度。
+- 强制深色页面不再一律白图标：纯色 DOM 仍按强制深色后为暗底用白图标；能读到媒体亮度的按媒体实际亮度 + DOM 暗底合成决定；跨域媒体读不到像素时，在状态栏区域启用轻暗色渐变遮罩 `#__liuli_status_scrim` 后使用白图标，避免亮图看不清。
+- 重置采样、切换页面时同步关闭遮罩。
+
+## v1.8.47
+
+- 修复开启「网页强制深色」时状态栏反色失效：`WebDarkMode.On + forceDarkAccess` 的深色由渲染层反色产生，DOM 计算样式仍为浅色（日志持续 `raw=1`），之前按 DOM 亮度判断会一直选深色图标；现在强制深色宿主直接按深色底使用白色状态栏图标，并在首次采样日志标注「强制深色」。
+
+## v1.8.46
+
+- 修复页面底色采样锁定在脚本初始白色兜底的问题：标记 `data-liuli-bg-owned`，后续采样不再把脚本自己写入的 html/body 底色当成页面自带不透明背景而提前返回；初始主题晚加载（如 B 站深色主题）时会持续重采样并更新为实际深色底，状态栏亮度同步变为低亮度切白色图标。
+- 顶栏填充层颜色与页面底色在 1.5s 巡检中同步刷新，主题从浅色切到深色后不会残留旧颜色或旧亮度判断。
+
+## v1.8.45
+
+- 修复状态栏亮度采样卡死导致图标反色不更新：`resetStatusBarSample()` 与页面加载完成时重置 `statusSampling`；`requestStatusBarSample()` 增加 1200ms 超时兜底，避免导航/刷新时旧页面 `runJavaScript` 回调丢失后永久不再采样。
+- 运行日志新增每条页面首次有效采样记录 `状态栏亮度采样: raw=...`，采样报错也记录一次，便于真机确认反色链路。
+
+## v1.8.44
+
+- 修复不透明深色根背景页面（如 B 站深色主题）状态栏图标仍为深色的问题：`samplePageBg()` 在页面已有不透明 `html/body` 背景时也记录实际底色到 `data-liuli-page-bg`；`buildStatusLumScript` 在顶部采样无结果时优先读取 `html/body` 计算背景色，再退回该属性，避免返回 `-1` 触发 `darkHeader=false` 深色图标回退。
+- 新增「深色模式全局压暗」设置（默认开启，可在设置页与设置搜索中切换并持久化/随备份导入导出）：监听系统颜色模式（`EntryAbility.onConfigurationUpdate` → AppStorage `liuliSystemDark`），系统开启深色模式且开关开启时，在主界面最上层叠加 `rgba(0,0,0,0.24)` 不拦截触摸的全局压暗层，降低夜间网页与界面亮度。
+
+## v1.8.43
+
+- 增强状态栏图标反色兜底：`buildStatusLumScript` 读取填充层颜色不再依赖 `display` 判断（隐藏时同步清空背景色避免脏色）；当顶部区域全是图片/视频/Canvas 或无有效背景导致采样结果为 `-1` 时，改用注入脚本补到 `html` 的 `data-liuli-page-bg` 页面底色计算亮度，不再直接回退到站点 `darkHeader` 导致深色页面误用深色图标。
+- 隐藏状态栏填充层时清空其背景色，避免残留上一页面/顶栏颜色影响亮度采样。
+- 采样返回无效值时在当前标签页运行日志记录 `状态栏亮度采样无效: raw=...`（每标签页仅记一次，刷新/加载完成重置），便于真机定位。
+
+## v1.8.42
+
+- 修复固定顶栏页面状态栏图标反色错误（深色顶栏上时间/图标仍为深色不可见）：亮度采样脚本 `buildStatusLumScript` 优先读取状态栏同色填充层 `__liuli_status_fill` 的实际背景色并计算相对亮度，不再依赖 `elementsFromPoint`（会跳过 `pointer-events:none` 的填充层，采到后方滚动内容或返回 -1 触发错误回退）。
+- 填充层为深色（如 B 站深色顶栏）时返回低亮度，图标切白色；浅色顶栏返回高亮度，图标切深色。
+
+## v1.8.41
+
+- 修复 B 站等固定顶栏站点滚动时状态栏上方透出信息流内容：识别顶栏时兼容站点已随 body padding 移到 `statusBarHeight` 处的 `fixed` 顶栏（不再要求 `top` 必须接近 0，也不会重复叠加偏移）。
+- 新增状态栏同色填充层 `__liuli_status_fill`（位于网页内容之上、模糊层之下）：页面存在被下移的 fixed/sticky 顶栏时，用顶栏自身不透明背景色填满其上方状态栏高度区域，状态栏变成顶栏颜色的向上延伸，滚动内容不会在顶栏上方透出；无固定顶栏的页面保持正常滚动内容模糊。
+- 填充层在顶栏颜色/主题变化、窗口尺寸变化与 SPA 路由切换时随顶栏同步更新；网页内模糊与 ArkUI 原生模糊模式均生效。
+
+## v1.8.40
+
+- 修复状态栏补底色取到页面小控件颜色（如 B 站粉色「下载 App」按钮）导致顶部仍异常/发粉的问题：底色采样改为只接受整行或大块容器（宽度不小于视口 65%、高度不小于 24px）的不透明背景，跳过按钮、图标、标签等小块元素。
+- 补底色同时写入 `html` 与无背景图的 `body`，直接填满 `body` 顶部 padding 留白带，兼容 ArkWeb 对根节点背景处理差异；无可用采样时按页面文字色深浅推断黑/白底色。
+- 保留顶部内容不遮挡、fixed/sticky 顶栏下移与模糊层收窄到状态栏高度的既有行为。
+
+## v1.8.39
+
+- 修复状态栏模糊页顶部透出壁纸/底层内容：注入脚本在 `html/body` 原本透明时，采样状态栏下方首屏实际背景色并补到根节点底色，顶部留白带与页面同色且不再透明；已存在不透明背景或背景图的页面保持原样。
+- 修复贴顶顶栏被状态栏压住：识别贴顶的 `fixed / sticky` 头部导航（含常见 header/nav 命名与顶部命中元素），统一增加 `statusBarHeight` 的 `top` 偏移；普通内容继续由 `body padding-top` 下移，滚动时吸顶栏停在状态栏下方。
+- 收窄状态栏模糊层：网页内静止层高度由 `H+8` 改为 `H`、滚动层与根节点由 `H+20` 改为 `H+4`，羽化渐变压缩在状态栏自身高度内；ArkUI 原生 `backdropBlur / backgroundEffect / blurStyle` 测试层由 `H+10` 改为 `H`。页面在顶部时模糊层只覆盖系统状态栏，不再压住网页内容，滚动时内容正常滑入模糊条。
+- 顶部按钮与页内查找条下移到 `statusBarHeight + 10 / +12`，与新模糊层边界对齐；底色与顶栏偏移在 SPA 路由切换、窗口尺寸变化和定时巡检时自动重算。
+
+## v1.8.38
+
+- 状态栏改为网页内“像素级模糊”：通过 `javaScriptOnDocumentStart` 向页面注入 fixed 毛玻璃条（`backdrop-filter: blur(16/20px)` + 底边羽化遮罩），由 Web 合成器逐帧直接模糊下方真实像素；滚动时切换为更高的滑动层，纯色、图片、渐变、视频与 Canvas 都实时跟手。
+- 移除旧的整屏 `getComponentSnapshot` 截图 PixelMap、两张全屏模糊 Image、静止染色带与羽化层，不再截图、不再读取网页像素作为底图；Web 改为铺满到状态栏下方，由网页内模糊条承担状态栏背景。
+- 顶部初始留白通过注入脚本为 body 增加状态栏高度的 padding-top，首屏内容不被遮挡，滚动后内容仍会滑入模糊条下方。
+- 状态栏图标亮度改为由注入脚本按顶部区域元素背景色/渐变估算（约 120ms 节流），阈值改为亮于 0.36 使用深色图标、暗于 0.28 使用白色图标；滚动中不再强制白色图标。
+- 新增 `common/StatusBarBlur.ets` 统一生成注入脚本，并在页面加载完成后同步实际 statusBarHeight 到模糊条高度。
+- 临时测试开关：网页页左下角（底栏上方）新增「模糊测试」小胶囊，点击循环切换「网页内模糊 → backdropBlur → backgroundEffect → BlurStyle.Thin → 关闭对照」；Native 模式通过 `__liuliStatusBlurSetEnabled` 关闭网页内注入条后直接叠 ArkUI 原生模糊层，用于真机验证 ArkWeb 表面能否被原生 blur 采样。
+- 修复状态栏图标反色：亮度采样改为通过 `runJavaScript` 在主世界直接执行合成背景色/渐变的估算脚本，不再依赖 `javaScriptOnDocumentStart` 脚本所在世界里的全局函数；同时给顶部三按钮容器增加 zIndex 并下移到 `statusBarHeight + 24`，避免与状态栏模糊层重叠。
+
+## v1.8.37
+
+- 修复经典单胶囊 A 方案底栏玻璃材质缺少“跟手流光/交互形变”的问题：恢复材质层与边框/阴影外层的双层结构，并移除会盖住材质交互层的半透明底色，与双胶囊 B 的玻璃表面保持一致。
+- 底栏支持 A/B 两套布局切换，可在「工具栏设置」顶部选择并分别持久化配置：A 为经典单胶囊（顶部保留三按钮，底栏单胶囊含地址与全部功能）；B 为双胶囊（移除顶部三按钮栏，地址与搜索独立为左侧搜索胶囊；后退、前进、刷新、网页工具、菜单设置、标签页、分享、书签、历史、主页、下载、回到顶部共 12 项合并进右侧功能胶囊）。
+- 修复双胶囊 B 方案中加载流光与粒子溢出搜索胶囊外的圆角区域：加载层增加独立圆角裁剪容器，搜索胶囊外层补充圆角裁剪与边界，加载时圆角保持完整。
+- 收起态功能胶囊默认外显「后退、前进、刷新、设置」4 个按钮，外加固定展开键；支持在「工具栏设置」中自定义外显项与顺序，外显上限为 4 个，超出时拒绝并提示。
+- 点展开键后功能胶囊从右向左展开覆盖整行，6 列 2 行展示全部 12 项，顶部显示「全部功能 · 12 项」与「收起」；地址胶囊在展开时延迟淡出并被覆盖，收起时缩回后延迟浮现。
+- 展开态支持点网页空白、滚动页面、系统返回优先收起；开始页「刷新」按钮切换为无痕模式开关，网页中仍为刷新；工具设置浮层预览同步改为双胶囊样式。
+- 工具栏配置版本升至 3，旧版单胶囊配置升级时重置为新的默认外显，导入配置超过 4 个外显时自动截断为前 4 个。
+
+## v1.8.36
+
+- 状态栏改为“静止 56vp 毛玻璃 + 滑动 68vp 毛玻璃”三态方案：滑动时截取网页顶部画面做 18vp 模糊并展开到 statusBarHeight+22vp，停稳 140ms 后取一次底色并收回 statusBarHeight+10vp 静止玻璃（前 34vp 完整、后 22vp 曲线渐隐）。
+- 取色只取网页最顶部约 4vp 的底色，不再向下延伸采样；页面停在区块交界时，状态栏颜色与紧贴状态栏下方的网页内容保持一致，不再出现夹层色带。
+- 静止玻璃用取到的底色染色（顶部 94% 逐渐过渡到底部 70%），避免模糊层跨区块带出上一块颜色；下沿 14vp 羽化与底色带衔接，滑动切换时不再闪烁。
+- 状态栏图标加入亮度滞回（亮于 0.42 深色图标、暗于 0.32 白色图标），滑动毛玻璃阶段统一白色图标；网页顶部采样带由 6vp 收窄为 4vp。
+
+## v1.8.35
+
+- 状态栏随网页顶部实际颜色自适应：读取网页顶部条带像素主色，状态栏区域由此颜色延续，图标按顶部亮度自动切换深浅。
+- 状态栏下沿到网页内容之间加入 8vp 羽化渐隐（0.92 → 0.5@38% → 0.12@78% → 0），滚动内容在状态栏下方柔和淡出，不再出现生硬分界线或大面积灰白雾。
+- 顶部取色带收窄到约 6vp，状态栏顶部压暗改为 0.94，减少图文混合发灰与顶部厚重感。
+- 网页内容继续从状态栏下沿安全区开始，不被状态栏或渐隐层遮挡；切换标签、加载完成与滚动停止后自动重新取色，浮层打开时保持原有系统栏配色逻辑。
+
 ## v1.8.34
 
 - 精简开始页卡片：
